@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CIFAR-10 Classifier</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font: 300 15px/1.55 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    background: #f0f0f2;
+    color: #1d1d1f;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 20px;
+  }
+
+  .card { width: 100%; max-width: 440px; background: #fff; padding: 44px 36px; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 400; letter-spacing: -0.01em; text-align: center; }
+  .tagline { margin: 0 0 30px; text-align: center; color: #8e8e93; font-size: 13px; }
+  .step { display: none; }
+  .step.active { display: block; }
+
+  .drop {
+    background: #f2f2f4;
+    padding: 56px 20px;
+    text-align: center;
+    color: #6e6e73;
+    cursor: pointer;
+    transition: background .18s;
+  }
+  .drop:hover, .drop.over { background: #e8e8ed; color: #1d1d1f; }
+  .drop strong { font-weight: 500; }
+  .drop .sub { font-size: 12px; color: #a1a1a6; margin-top: 8px; }
+  input[type=file] { display: none; }
+
+  .stage {
+    position: relative;
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    width: max-content;
+    touch-action: none;
+    user-select: none;
+    line-height: 0;
+    background: #f2f2f4;
+    overflow: hidden;
+  }
+  .stage img { max-width: 100%; max-height: 340px; display: block; }
+  .shade { position: absolute; inset: 0; background: rgba(255,255,255,.62); pointer-events: none; }
+  .crop { position: absolute; cursor: move; }
+  .crop::after {
+    content: ""; position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(0,0,0,.12) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,0,0,.12) 1px, transparent 1px);
+    background-size: 33.33% 33.33%;
+    pointer-events: none;
+  }
+  .handle { position: absolute; width: 10px; height: 10px; background: #8e8e93; }
+  .handle.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+  .handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+  .handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+  .handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+
+  .hint { font-size: 12px; color: #8e8e93; margin-top: 16px; text-align: center; }
+  .badge { color: #6e6e73; background: #ececef; padding: 2px 7px; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; margin-right: 6px; }
+
+  .controls { display: flex; gap: 10px; margin-top: 24px; }
+  button {
+    flex: 1;
+    font: inherit; font-weight: 400; font-size: 14px;
+    border: none;
+    background: #ececef; color: #1d1d1f;
+    padding: 12px 16px; cursor: pointer;
+    transition: background .15s, opacity .15s;
+  }
+  button:hover { background: #e2e2e6; }
+  button.primary { background: #1d1d1f; color: #fff; }
+  button.primary:hover { background: #33333a; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+
+  .top { text-align: center; font-size: 26px; font-weight: 400; text-transform: capitalize; margin-bottom: 4px; }
+  .took { text-align: center; color: #a1a1a6; font-size: 12px; margin-bottom: 26px; }
+  .bar { display: grid; grid-template-columns: 78px 1fr 46px; align-items: center; gap: 12px; margin: 9px 0; }
+  .bar .name { color: #8e8e93; text-transform: capitalize; font-size: 13px; }
+  .bar .track { display: block; height: 7px; background: #e8e8ed; overflow: hidden; }
+  .bar .fill { display: block; height: 100%; width: 0; background: #b0b0b5; transition: width .55s cubic-bezier(.22,.61,.36,1); }
+  .bar.leader .name { color: #1d1d1f; }
+  .bar.leader .fill { background: #1d1d1f; }
+  .bar .pct { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: #8e8e93; }
+  .err { color: #6e6e73; background: #f2f2f4; padding: 10px 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>CIFAR-10 Classifier</h1>
+  <p class="tagline">Upload or paste an image, crop to 1:1, classify.</p>
+
+  <div class="step active" id="stepUpload">
+    <div class="drop" id="drop">
+      <div>Click, drop, or <strong>paste</strong> an image</div>
+      <div class="sub">PNG, JPG, WebP — any size</div>
+    </div>
+    <input type="file" id="file" accept="image/*" />
+  </div>
+
+  <div class="step" id="stepCrop">
+    <div class="stage" id="stage">
+      <img id="img" alt="upload preview" />
+      <div class="shade" id="shade"></div>
+      <div class="crop" id="crop">
+        <div class="handle nw" data-h="nw"></div>
+        <div class="handle ne" data-h="ne"></div>
+        <div class="handle sw" data-h="sw"></div>
+        <div class="handle se" data-h="se"></div>
+      </div>
+    </div>
+    <div class="hint" id="ratioHint"></div>
+    <div class="controls">
+      <button class="primary" id="classifyBtn">Classify</button>
+      <button id="changeImg">Change</button>
+    </div>
+    <div class="hint" id="status"></div>
+  </div>
+
+  <div class="step" id="stepResults">
+    <div class="top" id="topLine"></div>
+    <div class="took" id="tookLine"></div>
+    <div id="bars"></div>
+    <div class="controls">
+      <button class="primary" id="againBtn">Classify another</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const fileInput = document.getElementById('file');
+  const drop = document.getElementById('drop');
+  const steps = {
+    upload: document.getElementById('stepUpload'),
+    crop: document.getElementById('stepCrop'),
+    results: document.getElementById('stepResults'),
+  };
+  const img = document.getElementById('img');
+  const cropEl = document.getElementById('crop');
+  const shade = document.getElementById('shade');
+  const ratioHint = document.getElementById('ratioHint');
+  const statusEl = document.getElementById('status');
+  const classifyBtn = document.getElementById('classifyBtn');
+
+  // The model input size. The crop is downscaled to this on the client so we
+  // upload a ~1 KB thumbnail instead of the full-resolution square.
+  const INPUT_SIZE = 32;
+
+  let box = { x: 0, y: 0, size: 0 };
+  let objectUrl = null;
+
+  function showStep(name) {
+    for (const key in steps) steps[key].classList.toggle('active', key === name);
+  }
+
+  function dispW() { return img.clientWidth; }
+  function dispH() { return img.clientHeight; }
+
+  function clampBox() {
+    const w = dispW(), h = dispH();
+    const maxSide = Math.min(w, h);
+    box.size = Math.max(24, Math.min(box.size, maxSide));
+    box.x = Math.max(0, Math.min(box.x, w - box.size));
+    box.y = Math.max(0, Math.min(box.y, h - box.size));
+  }
+
+  function renderBox() {
+    clampBox();
+    cropEl.style.left = box.x + 'px';
+    cropEl.style.top = box.y + 'px';
+    cropEl.style.width = box.size + 'px';
+    cropEl.style.height = box.size + 'px';
+    shade.style.clipPath =
+      `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0,` +
+      ` ${box.x}px ${box.y}px,` +
+      ` ${box.x}px ${box.y + box.size}px,` +
+      ` ${box.x + box.size}px ${box.y + box.size}px,` +
+      ` ${box.x + box.size}px ${box.y}px,` +
+      ` ${box.x}px ${box.y}px)`;
+  }
+
+  function centeredSquare() {
+    const w = dispW(), h = dispH();
+    box.size = Math.min(w, h);
+    box.x = (w - box.size) / 2;
+    box.y = (h - box.size) / 2;
+  }
+
+  function cropRegionNatural() {
+    const scale = img.naturalWidth / dispW();
+    return { sx: box.x * scale, sy: box.y * scale, s: box.size * scale };
+  }
+
+  // Draw the cropped square straight into a 32x32 canvas so the upload is the
+  // exact model input size.
+  function toSquareBlob() {
+    const r = cropRegionNatural();
+    const canvas = document.createElement('canvas');
+    canvas.width = INPUT_SIZE;
+    canvas.height = INPUT_SIZE;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, r.sx, r.sy, r.s, r.s, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    return new Promise((res) => canvas.toBlob(res, 'image/png'));
+  }
+
+  let drag = null;
+  function stagePoint(e) {
+    const rect = img.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  cropEl.addEventListener('pointerdown', (e) => {
+    const handle = e.target.dataset.h;
+    drag = { mode: handle || 'move', start: stagePoint(e), box: { ...box } };
+    e.target.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const p = stagePoint(e);
+    const dx = p.x - drag.start.x;
+    const dy = p.y - drag.start.y;
+    const b0 = drag.box;
+
+    if (drag.mode === 'move') {
+      box.x = b0.x + dx;
+      box.y = b0.y + dy;
+    } else {
+      const right = b0.x + b0.size;
+      const bottom = b0.y + b0.size;
+      let size = b0.size;
+      if (drag.mode === 'se') size = Math.max(b0.size + Math.max(dx, dy), 24);
+      if (drag.mode === 'nw') { size = Math.max(b0.size - Math.min(dx, dy), 24); box.x = right - size; box.y = bottom - size; }
+      if (drag.mode === 'ne') { size = Math.max(b0.size + Math.max(dx, -dy), 24); box.y = bottom - size; }
+      if (drag.mode === 'sw') { size = Math.max(b0.size + Math.max(-dx, dy), 24); box.x = right - size; }
+      box.size = size;
+    }
+    renderBox();
+  });
+
+  window.addEventListener('pointerup', () => { drag = null; });
+
+  function loadFile(file) {
+    if (!file || !file.type.startsWith('image/')) {
+      statusEl.innerHTML = '<span class="err">Please choose an image file.</span>';
+      return;
+    }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      statusEl.textContent = '';
+      const square = img.naturalWidth === img.naturalHeight;
+      ratioHint.innerHTML = square
+        ? '<span class="badge">Already 1:1</span>Adjust the box or just classify.'
+        : `${img.naturalWidth}&times;${img.naturalHeight} — drag / resize to a 1:1 crop.`;
+      // Show the step first so the image has layout dimensions, then size the
+      // crop to the largest centered square on the next frame.
+      showStep('crop');
+      requestAnimationFrame(() => { centeredSquare(); renderBox(); });
+    };
+    img.src = objectUrl;
+  }
+
+  fileInput.addEventListener('change', (e) => loadFile(e.target.files[0]));
+  drop.addEventListener('click', () => fileInput.click());
+  document.getElementById('changeImg').addEventListener('click', () => fileInput.click());
+  document.getElementById('againBtn').addEventListener('click', () => showStep('upload'));
+
+  ['dragenter', 'dragover'].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
+
+  window.addEventListener('paste', (e) => {
+    const items = (e.clipboardData || {}).items || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        loadFile(item.getAsFile());
+        e.preventDefault();
+        return;
+      }
+    }
+  });
+
+  window.addEventListener('resize', () => { if (img.src && steps.crop.classList.contains('active')) renderBox(); });
+
+  const bars = document.getElementById('bars');
+  const topLine = document.getElementById('topLine');
+  const tookLine = document.getElementById('tookLine');
+
+  function renderResults(data) {
+    topLine.textContent = data.top;
+    tookLine.textContent = data.took_ms != null ? data.took_ms + ' ms' : '';
+    bars.innerHTML = '';
+
+    const fills = data.predictions.map((p, i) => {
+      const row = document.createElement('div');
+      row.className = 'bar' + (i === 0 ? ' leader' : '');
+      const pct = p.probability * 100;
+      row.innerHTML =
+        `<span class="name">${p.label}</span>` +
+        `<span class="track"><span class="fill"></span></span>` +
+        `<span class="pct">${pct.toFixed(1)}%</span>`;
+      bars.appendChild(row);
+      const fill = row.querySelector('.fill');
+      fill.style.transitionDelay = i * 45 + 'ms';
+      return { fill, pct };
+    });
+
+    // Reveal the step first (fills start at width 0), then on the next frame
+    // grow each bar so the CSS transition actually animates from zero.
+    showStep('results');
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      fills.forEach(({ fill, pct }) => { fill.style.width = pct.toFixed(2) + '%'; });
+    }));
+  }
+
+  classifyBtn.addEventListener('click', async () => {
+    classifyBtn.disabled = true;
+    statusEl.textContent = 'Classifying…';
+    try {
+      const blob = await toSquareBlob();
+      const form = new FormData();
+      form.append('file', blob, 'crop.png');
+      const resp = await fetch('/classify', { method: 'POST', body: form });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || data.error || ('HTTP ' + resp.status));
+      statusEl.textContent = '';
+      renderResults(data);
+    } catch (err) {
+      statusEl.innerHTML = '<span class="err">' + err.message + '</span>';
+    } finally {
+      classifyBtn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
